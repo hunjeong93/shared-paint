@@ -1,0 +1,51 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      "$room": {
+        ".read": "$room.length <= 40 && $room.matches(/^[A-Za-z0-9가-힣_-]+$/)",
+        "strokes": {
+          ".write": "$room.length <= 40 && $room.matches(/^[A-Za-z0-9가-힣_-]+$/) && !newData.exists()",
+          "$stroke": {
+            ".write": "$room.length <= 40 && $room.matches(/^[A-Za-z0-9가-힣_-]+$/) && (!data.exists() || !newData.exists())",
+            ".validate": "$stroke.length === 20 && $stroke.matches(/^[A-Za-z0-9_-]+$/) && newData.hasChildren(['u', 't', 'c', 'w', 'p', 'ts'])",
+            "u": { ".validate": "newData.isString() && newData.val().length <= 40 && newData.val().matches(/^[A-Za-z0-9_-]+$/)" },
+            "t": { ".validate": "newData.val() === 'pen' || newData.val() === 'eraser'" },
+            "c": { ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]$/)" },
+            "w": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 100" },
+            "p": { ".validate": "newData.isString() && newData.val().length <= 20000 && newData.val().matches(/^-?[0-9]{1,4},-?[0-9]{1,4}( -?[0-9]{1,4},-?[0-9]{1,4})*$/)" },
+            "ts": { ".validate": "newData.val() === now" },
+            "$other": { ".validate": false }
+          }
+        },
+        "live": {
+          "$client": {
+            ".write": "$room.length <= 40 && $room.matches(/^[A-Za-z0-9가-힣_-]+$/)",
+            ".validate": "$client.length <= 40 && $client.matches(/^[A-Za-z0-9_-]+$/) && newData.hasChildren(['t', 'c', 'w', 'p', 'id'])",
+            "t": { ".validate": "newData.val() === 'pen' || newData.val() === 'eraser'" },
+            "c": { ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]$/)" },
+            "w": { ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 100" },
+            "p": { ".validate": "newData.isString() && newData.val().length <= 20000 && newData.val().matches(/^-?[0-9]{1,4},-?[0-9]{1,4}( -?[0-9]{1,4},-?[0-9]{1,4})*$/)" },
+            "id": { ".validate": "newData.isString() && newData.val().length === 20 && newData.val().matches(/^[A-Za-z0-9_-]+$/)" },
+            "$other": { ".validate": false }
+          }
+        },
+        "presence": {
+          "$client": {
+            ".validate": "$client.length <= 40 && $client.matches(/^[A-Za-z0-9_-]+$/)",
+            "$conn": {
+              ".write": "$room.length <= 40 && $room.matches(/^[A-Za-z0-9가-힣_-]+$/)",
+              ".validate": "$conn.length === 20 && $conn.matches(/^[A-Za-z0-9_-]+$/) && newData.hasChildren(['x', 'y', 'c', 'ts'])",
+              "x": { ".validate": "newData.isNumber() && newData.val() >= -1 && newData.val() <= 1920" },
+              "y": { ".validate": "newData.isNumber() && newData.val() >= -1 && newData.val() <= 1080" },
+              "c": { ".validate": "newData.isString() && newData.val().matches(/^#[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]$/)" },
+              "ts": { ".validate": "newData.val() === now" },
+              "$other": { ".validate": false }
+            }
+          }
+        }
+      }
+    }
+  }
+}

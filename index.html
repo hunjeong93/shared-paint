@@ -1,0 +1,861 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>공유 그림판</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M5 25C9 9 14 27 18 15S25 7 27 7' fill='none' stroke='%231971c2' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+  :root { --line: #ccd2da; --ink: #1d2530; --muted: #566070; --accent: #1864ab; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; overscroll-behavior: none; }
+  body {
+    display: flex; flex-direction: column; height: 100dvh; overflow: hidden;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background: #e6e9ee; color: var(--ink);
+    font: 14px/1.3 system-ui, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 10px; background: #fff; }
+  .tools { border-bottom: 1px solid var(--line); }
+  .group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+  h1 { margin: 0; font-size: 15px; }
+  #roomName { color: var(--muted); max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .right { margin-left: auto; }
+  button {
+    min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px;
+    background: #fff; color: inherit; font: inherit; cursor: pointer; touch-action: manipulation;
+  }
+  button:hover:enabled { border-color: var(--muted); }
+  button:disabled { color: #98a1ad; cursor: default; }
+  button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { background: #c92a2a; border-color: #c92a2a; color: #fff; }
+  :focus-visible { outline: 3px solid #74a9dc; outline-offset: 1px; }
+  .swatch { width: 28px; min-height: 28px; padding: 0; border-radius: 50%; }
+  .swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--accent); }
+  #color { width: 40px; height: 34px; padding: 2px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  #width { width: 120px; accent-color: var(--accent); }
+  #widthValue { min-width: 3ch; text-align: right; font-variant-numeric: tabular-nums; }
+  #status::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 50%; background: #e67700; }
+  #status[data-state="on"]::before { background: #2b8a3e; }
+  #status[data-state="error"]::before { background: #c92a2a; }
+  #stage { flex: 1; min-height: 0; margin: 8px; display: grid; place-items: center; overflow: hidden; }
+  #board { position: relative; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+  #view { display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #cursors, #brush { position: absolute; pointer-events: none; }
+  #cursors { inset: 0; }
+  .cursor { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #0006; transition: left 80ms linear, top 80ms linear; }
+  #brush { border: 1px solid #000; border-radius: 50%; box-shadow: 0 0 0 1px #fff; transform: translate(-50%, -50%); }
+  #toast {
+    position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    max-width: calc(100vw - 32px); padding: 10px 16px; border-radius: 6px; background: var(--ink); color: #fff;
+    overflow-wrap: anywhere; user-select: text;
+  }
+  #toast[data-error="true"] { background: #a51111; }
+  dialog { max-width: 340px; border: 0; border-radius: 10px; padding: 20px; }
+  dialog::backdrop { background: #0007; }
+  dialog h2 { margin: 0 0 8px; font-size: 17px; }
+  dialog form { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 640px) {
+    .bar { padding: 4px 6px; gap: 4px 6px; }
+    button { padding: 0 9px; }
+    #width { width: 90px; }
+    #stage { margin: 4px; }
+  }
+</style>
+</head>
+<body>
+<header class="bar">
+  <h1>공유 그림판</h1>
+  <span id="roomName"></span>
+  <span id="status" role="status" data-state="wait">연결 중…</span>
+  <span id="people"></span>
+  <div class="group right">
+    <button id="newRoom" type="button">새 방</button>
+    <button id="copyLink" type="button">링크 복사</button>
+  </div>
+</header>
+<div class="bar tools" role="toolbar" aria-label="그리기 도구">
+  <div class="group">
+    <button id="pen" type="button" aria-pressed="true">펜</button>
+    <button id="eraser" type="button" aria-pressed="false">지우개</button>
+  </div>
+  <div class="group" id="palette" role="group" aria-label="기본 색"></div>
+  <input id="color" type="color" value="#1d2530" aria-label="색상 직접 선택">
+  <label class="group">굵기 <input id="width" type="range" min="1" max="100" value="6"><output id="widthValue" for="width">6</output></label>
+  <div class="group">
+    <button id="undo" type="button" title="Ctrl+Z" disabled>실행 취소</button>
+    <button id="redo" type="button" title="Ctrl+Y" disabled>다시 실행</button>
+    <button id="clear" type="button">전체 지우기</button>
+    <button id="save" type="button">PNG 저장</button>
+  </div>
+</div>
+<main id="stage">
+  <div id="board">
+    <canvas id="view" role="img" aria-label="함께 그리는 캔버스"></canvas>
+    <div id="cursors" aria-hidden="true"></div>
+    <div id="brush" aria-hidden="true" hidden></div>
+  </div>
+</main>
+<div id="toast" role="alert" hidden></div>
+<dialog id="clearDialog" aria-labelledby="clearTitle">
+  <h2 id="clearTitle">그림을 모두 지울까요?</h2>
+  <div>이 방에 있는 모든 사람의 그림이 지워지며 되돌릴 수 없습니다.</div>
+  <form method="dialog">
+    <button value="cancel" autofocus>취소</button>
+    <button value="clear" class="danger">모두 지우기</button>
+  </form>
+</dialog>
+
+<!-- SDK 를 내려받지 못하면 모듈 전체가 실행되지 않으므로 onerror 로 알린다. -->
+<script type="module" onerror="document.getElementById('status').dataset.state = 'error'; document.getElementById('status').textContent = '프로그램을 불러오지 못했습니다. 새로고침해 주세요.'">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.15.0/firebase-app.js";
+import {
+  getDatabase, ref, child, push, set, update, remove, onValue,
+  onChildAdded, onChildChanged, onChildRemoved, onDisconnect, serverTimestamp,
+} from "https://www.gstatic.com/firebasejs/12.15.0/firebase-database.js";
+
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyCWecUrNXEq6rky8rDTRI5ElFpY8F7OmzQ",
+  authDomain: "shared-paint-84e94a.firebaseapp.com",
+  databaseURL: "https://shared-paint-84e94a-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "shared-paint-84e94a",
+  appId: "1:544351004953:web:18a386525674ecb0d5fd88",
+};
+
+const WIDTH = 1920, HEIGHT = 1080;   // 논리 캔버스 크기
+const MAX_COORD = 9999;              // 캔버스 밖으로 나간 점의 허용 범위
+const MAX_POINTS_LENGTH = 20000;     // p 문자열 최대 길이
+const MIN_POINT_DISTANCE = 2;        // 이보다 가까운 점은 버린다
+const LIVE_INTERVAL = 60, CURSOR_INTERVAL = 80;
+const MAX_LIVE_IN_FLIGHT = 8;        // 느린 망에서 live 쓰기가 쌓이지 않게 한다
+const GHOST_MS = 1500;               // live 가 먼저 사라졌을 때 완료된 선을 기다리는 시간
+const TAIL = 50;                     // 다시 그리기를 빠르게 하려고 base 에 굳히지 않는 최근 선 수
+const ROOM_PATTERN = /^[A-Za-z0-9가-힣_-]{1,40}$/;
+const COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
+const PALETTE = [
+  ["#1d2530", "검정"], ["#868e96", "회색"], ["#e03131", "빨강"], ["#f76707", "주황"], ["#fcc419", "노랑"],
+  ["#2f9e44", "초록"], ["#1c7ed6", "파랑"], ["#7048e8", "보라"], ["#e64980", "분홍"], ["#8d5524", "갈색"],
+];
+
+const $ = (id) => document.getElementById(id);
+
+// ───────── 알림 ─────────
+
+let toastTimer = 0;
+function toast(message, isError = false) {
+  $("toast").textContent = message;
+  $("toast").dataset.error = isError;
+  $("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $("toast").hidden = true; }, 5000);
+}
+
+function showWriteError(error) {
+  const denied = /permission.denied/i.test(`${error?.code} ${error?.message}`);
+  toast(denied ? "저장하지 못했습니다: 권한이 없습니다." : "저장하지 못했습니다. 네트워크를 확인해 주세요.", true);
+}
+
+// ───────── 방 ─────────
+
+function randomHex(bytes) {
+  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function roomUrl(name) {
+  const url = new URL(location.pathname, location.href);
+  if (name !== "main") url.searchParams.set("room", name);
+  return url.href;
+}
+
+function readRoom() {
+  const requested = new URLSearchParams(location.search).get("room");
+  if (requested === null) return "main";
+  const name = requested.normalize("NFC");
+  if (ROOM_PATTERN.test(name)) return name;
+  history.replaceState(null, "", roomUrl("main"));
+  toast("방 이름이 올바르지 않아 공용 방으로 들어왔습니다. (한글·영문·숫자·_·- 40자 이하)", true);
+  return "main";
+}
+
+const room = readRoom();
+$("roomName").textContent = room === "main" ? "공용 방" : `방: ${room}`;
+
+// ───────── Firebase ─────────
+
+const db = getDatabase(initializeApp(FIREBASE_CONFIG));
+const me = randomHex(16);
+const myColor = PALETTE[2 + crypto.getRandomValues(new Uint8Array(1))[0] % (PALETTE.length - 2)][0];
+const roomRef = ref(db, `rooms/${room}`);
+const strokesRef = child(roomRef, "strokes");
+const liveRef = child(roomRef, `live/${me}`);
+
+// ───────── 선 데이터 ─────────
+
+/** "x,y x,y ..." → [x, y, x, y, ...]. 형식이 틀리면 null. */
+function parsePoints(p) {
+  if (typeof p !== "string" || p.length > MAX_POINTS_LENGTH) return null;
+  const points = [];
+  for (const pair of p.split(" ")) {
+    const match = /^(-?\d{1,4}),(-?\d{1,4})$/.exec(pair);
+    if (!match) return null;
+    points.push(Number(match[1]), Number(match[2]));
+  }
+  return points;
+}
+
+/** 점들을 부드럽게 잇는 경로. 움직임이 없으면 점(원)으로 만든다. */
+function buildPath(points, width) {
+  const path = new Path2D();
+  const last = points.length - 2;
+  const dot = points.every((value, i) => value === points[i % 2]);
+  if (dot) {
+    path.arc(points[0], points[1], width / 2, 0, Math.PI * 2);
+    return { path, dot };
+  }
+  path.moveTo(points[0], points[1]);
+  for (let i = 2; i < last; i += 2) {
+    path.quadraticCurveTo(points[i], points[i + 1], (points[i] + points[i + 2]) / 2, (points[i + 1] + points[i + 3]) / 2);
+  }
+  path.lineTo(points[last], points[last + 1]);
+  return { path, dot };
+}
+
+/** 받은 데이터를 검증해 그릴 수 있는 선으로 바꾼다. 잘못된 데이터면 null. */
+function toStroke(id, data) {
+  if (!data || typeof data !== "object") return null;
+  const { u, t, c, w, p } = data;
+  if (t !== "pen" && t !== "eraser") return null;
+  if (typeof c !== "string" || !COLOR_PATTERN.test(c)) return null;
+  if (typeof w !== "number" || !(w >= 1 && w <= 100)) return null;
+  const points = parsePoints(p);
+  return points && { id, u, t, c, w, p, ...buildPath(points, w) };
+}
+
+function drawStroke(ctx, stroke) {
+  ctx.globalCompositeOperation = stroke.t === "eraser" ? "destination-out" : "source-over";
+  ctx.fillStyle = ctx.strokeStyle = stroke.t === "eraser" ? "#000" : stroke.c;
+  ctx.lineWidth = stroke.w;
+  ctx.lineCap = ctx.lineJoin = "round";
+  if (stroke.dot) ctx.fill(stroke.path);
+  else ctx.stroke(stroke.path);
+}
+
+// ───────── 렌더링 ─────────
+// base      : order[0 .. baseCount) 을 굳혀 둔 캔버스. 최근 선의 취소나 중간 삽입 때 여기서부터 다시 그린다.
+// committed : order[0 .. drawnCount) 이 그려진 캔버스
+// view      : 화면. committed + 그리는 중인 선들
+
+const strokes = new Map();   // id → 완료된 선
+const order = [];            // 완료된 선의 id (pushId 순)
+const lives = new Map();     // clientId → 다른 사람이 그리는 중인 선
+const ghosts = new Map();    // id → live 는 끝났지만 완료된 선이 아직 오지 않은 선
+let drawing = null;          // 내가 그리는 중인 선
+
+const view = $("view").getContext("2d");
+const committed = document.createElement("canvas").getContext("2d");
+const base = document.createElement("canvas").getContext("2d");
+let baseCount = 0;
+let drawnCount = 0;
+let mustRebuild = false;
+let frame = 0;
+
+function copyCanvas(target, source) {
+  target.save();
+  target.resetTransform();
+  target.globalCompositeOperation = "copy";
+  target.drawImage(source.canvas, 0, 0);
+  target.restore();
+}
+
+function clearCanvas(ctx) {
+  ctx.clearRect(0, 0, WIDTH, HEIGHT);
+}
+
+function drawRange(ctx, from, to) {
+  for (let i = from; i < to; i++) drawStroke(ctx, strokes.get(order[i]));
+}
+
+function renderCommitted() {
+  if (mustRebuild) {
+    mustRebuild = false;
+    if (baseCount > 0) copyCanvas(committed, base);
+    else clearCanvas(committed);
+    drawnCount = baseCount;
+  }
+  if (order.length - baseCount > TAIL * 2) {
+    const target = order.length - TAIL;
+    if (baseCount === 0) clearCanvas(base);
+    drawRange(base, baseCount, target);
+    baseCount = target;
+    if (drawnCount < target) {
+      copyCanvas(committed, base);
+      drawnCount = target;
+    }
+  }
+  drawRange(committed, drawnCount, order.length);
+  drawnCount = order.length;
+}
+
+function render() {
+  cancelAnimationFrame(frame);
+  frame = 0;
+  renderCommitted();
+  const active = [...lives.values(), ...ghosts.values()].filter((stroke) => !strokes.has(stroke.id));
+  if (drawing) active.push({ ...drawing, ...buildPath(drawing.points, drawing.w) });
+  active.sort((a, b) => (a.id < b.id ? -1 : 1));
+  // 그리는 중인 선보다 늦게 시작해 먼저 끝난 선이 있으면, 완료 후와 같은 순서가 되도록 base 부터 합쳐 그린다.
+  // 이미 base 에 굳은 선보다 앞선 경우는 비용이 커서 그리는 동안만 맨 위에 둔다.
+  const first = active.length > 0 ? findIndex(active[0].id) : order.length;
+  if (first < order.length && first >= baseCount) {
+    if (baseCount > 0) copyCanvas(view, base);
+    else clearCanvas(view);
+    const recent = order.slice(baseCount).map((id) => strokes.get(id));
+    for (const stroke of [...recent, ...active].sort((a, b) => (a.id < b.id ? -1 : 1))) drawStroke(view, stroke);
+    return;
+  }
+  copyCanvas(view, committed);
+  for (const stroke of active) drawStroke(view, stroke);
+}
+
+function requestRender() {
+  if (!frame) frame = requestAnimationFrame(render);
+}
+
+function resize() {
+  const stage = $("stage");
+  const scale = Math.min(stage.clientWidth / WIDTH, stage.clientHeight / HEIGHT);
+  if (!(scale > 0)) return;
+  $("board").style.width = `${WIDTH * scale}px`;
+  $("board").style.height = `${HEIGHT * scale}px`;
+  const pixelScale = Math.min(scale * (window.devicePixelRatio || 1), 2);
+  const width = Math.max(1, Math.round(WIDTH * pixelScale));
+  const height = Math.max(1, Math.round(HEIGHT * pixelScale));
+  updateBrush();
+  if (view.canvas.width === width && view.canvas.height === height) return;
+  for (const ctx of [view, committed, base]) {
+    ctx.canvas.width = width;
+    ctx.canvas.height = height;
+    ctx.setTransform(width / WIDTH, 0, 0, height / HEIGHT, 0, 0);
+  }
+  baseCount = 0;
+  mustRebuild = true;
+  render();
+}
+
+// ───────── 완료된 선 ─────────
+
+/** order 에서 id 가 있거나 들어가야 할 위치 */
+function findIndex(id) {
+  if (order.length === 0 || order[order.length - 1] < id) return order.length;
+  let low = 0, high = order.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (order[middle] < id) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+/** index 위치의 선이 바뀌었으니 이미 그린 부분이면 다시 그리게 한다. */
+function invalidateFrom(index) {
+  if (index < baseCount) baseCount = 0;
+  if (index < drawnCount) mustRebuild = true;
+  requestRender();
+}
+
+function addStroke(id, data) {
+  const stroke = toStroke(id, data);
+  if (!stroke || strokes.has(id)) return;
+  const index = findIndex(id);
+  order.splice(index, 0, id);
+  strokes.set(id, stroke);
+  ghosts.delete(id);
+  for (const [client, live] of lives) if (live.id === id) lives.delete(client);
+  invalidateFrom(index);
+}
+
+function deleteStroke(id) {
+  const stroke = strokes.get(id);
+  if (!stroke) return;
+  const index = findIndex(id);
+  order.splice(index, 1);
+  strokes.delete(id);
+  invalidateFrom(index);
+  if (!changingOwn) noteRemoval(stroke);
+}
+
+function replaceStroke(id, data) {
+  const old = strokes.get(id);
+  // 내가 쓴 선은 ts 가 서버 시각으로 확정될 때도 changed 가 온다. 그림이 같으면 무시한다.
+  if (old && data && old.t === data.t && old.c === data.c && old.w === data.w && old.p === data.p) return;
+  deleteStroke(id);
+  addStroke(id, data);
+}
+
+// ───────── 쓰기 ─────────
+
+const pending = new Set();   // 서버 확인을 기다리는 내 선 id
+let connected = false;
+let everConnected = false;
+let readFailed = false;
+
+/** 쓰기를 실행하고 실패를 화면에 알린다. 성공 여부를 돌려준다. */
+async function write(action) {
+  try {
+    await action();
+    return true;
+  } catch (error) {
+    showWriteError(error);
+    return false;
+  }
+}
+
+/** 내 선들을 저장한다. extra 는 같은 순간에 함께 바꿀 방 안의 다른 경로. */
+async function saveStrokes(items, extra = {}) {
+  const changes = { ...extra };
+  for (const { id, t, c, w, p } of items) {
+    changes[`strokes/${id}`] = { u: me, t, c, w, p, ts: serverTimestamp() };
+    pending.add(id);
+  }
+  showStatus();
+  let failure = null;
+  try { await update(roomRef, changes); } catch (error) { failure = error; }
+  for (const { id } of items) pending.delete(id);
+  showStatus();
+  // 응답을 받기 전에 끊기면 SDK 가 재접속 때 다시 보내고, 이미 저장된 선이라 규칙이 거부한다.
+  // SDK 는 거부된 쓰기를 화면 상태에서 먼저 되돌리므로, 그래도 남아 있으면 저장된 것이다.
+  if (!failure || existing(items).length === items.length) return true;
+  showWriteError(failure);
+  return false;
+}
+
+// ───────── 실행 취소 / 다시 실행 / 전체 지우기 ─────────
+// 기록 하나는 한 번에 그은 선이다. 길어서 나뉜 선은 여러 조각이 한 묶음이 된다.
+
+let undoStack = [];
+let redoStack = [];
+let changingOwn = false;     // 내 실행 취소로 생긴 삭제 이벤트인지 구분한다
+let removals = null;         // 같은 순간에 일어난 삭제를 모아 한 번에 처리한다
+
+function updateHistoryButtons() {
+  $("undo").disabled = undoStack.length === 0;
+  $("redo").disabled = redoStack.length === 0;
+}
+
+const existing = (items) => items.filter((item) => strokes.has(item.id));
+
+/** 실행 취소가 아닌 삭제: 누군가의 전체 지우기, 남의 실행 취소, 또는 내 저장이 거부된 경우 */
+function noteRemoval(stroke) {
+  if (!removals) {
+    removals = { count: 0, mine: false };
+    queueMicrotask(() => {
+      const cleared = removals.mine || (removals.count > 1 && order.length === 0);
+      removals = null;
+      undoStack = undoStack.map(existing).filter((items) => items.length > 0);
+      if (cleared) redoStack = [];
+      updateHistoryButtons();
+    });
+  }
+  removals.count++;
+  // 저장 대기 중인 내 선이 사라진 것은 지우기가 아니라 저장 거부다.
+  if (stroke.u === me && !pending.has(stroke.id)) removals.mine = true;
+}
+
+async function undo() {
+  if (drawing || undoStack.length === 0) return;
+  const items = undoStack.pop();
+  redoStack.push(items);
+  updateHistoryButtons();
+  const ok = await write(() => {
+    changingOwn = true;
+    try {
+      return update(strokesRef, Object.fromEntries(items.map(({ id }) => [id, null])));
+    } finally {
+      changingOwn = false;
+    }
+  });
+  if (ok) return;
+  redoStack = redoStack.filter((entry) => entry !== items);
+  if (existing(items).length > 0 && !undoStack.includes(items)) undoStack.push(items);
+  updateHistoryButtons();
+}
+
+async function redo() {
+  if (drawing || redoStack.length === 0) return;
+  const items = redoStack.pop();
+  undoStack.push(items);
+  updateHistoryButtons();
+  // 원래 id 로 되살려 겹친 순서까지 복원한다.
+  if (await saveStrokes(items)) return;
+  undoStack = undoStack.filter((entry) => entry !== items && existing(entry).length > 0);
+  redoStack.push(items);
+  updateHistoryButtons();
+}
+
+async function clearAll() {
+  // 끊긴 동안 예약하면 재접속 때 그사이 남이 그린 그림까지 지워진다.
+  if (!connected) return toast("연결이 끊겨 지우지 않았습니다. 연결된 뒤 다시 시도해 주세요.", true);
+  const before = undoStack;
+  undoStack = [];
+  redoStack = [];
+  updateHistoryButtons();
+  // strokes 전체가 아니라 지금 보이는 선만 지운다. 응답 전에 끊겨 요청이 다시 전송돼도 그사이 추가된 선은 남는다.
+  const shown = Object.fromEntries(order.map((id) => [id, null]));
+  if (await write(() => update(strokesRef, shown))) return;
+  undoStack = [...before.map(existing).filter((items) => items.length > 0), ...undoStack];
+  updateHistoryButtons();
+}
+
+// ───────── 그리기 ─────────
+
+const tool = { type: "pen", color: PALETTE[0][0], width: 6 };
+let cursor = { x: -1, y: -1 };
+
+function throttle(action, interval) {
+  let timer = 0, last = -Infinity;
+  return () => {
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = 0;
+      last = performance.now();
+      action();
+    }, Math.max(0, last + interval() - performance.now()));
+  };
+}
+
+let liveInFlight = 0;
+const sendLive = throttle(async () => {
+  if (!drawing || !connected) return;
+  if (liveInFlight >= MAX_LIVE_IN_FLIGHT) return sendLive();
+  const { t, c, w, p, id } = drawing;
+  liveInFlight++;
+  await write(() => set(liveRef, { t, c, w, p, id }));
+  liveInFlight--;
+}, () => LIVE_INTERVAL + (drawing?.p.length ?? 0) / 50);   // 매번 선 전체를 보내므로 길수록 천천히 보낸다
+
+let presenceRef = null;
+const sendCursor = throttle(() => {
+  if (!presenceRef || !connected) return;
+  write(() => set(presenceRef, { ...cursor, c: myColor, ts: serverTimestamp() }));
+}, () => CURSOR_INTERVAL);
+
+function toLogical(event) {
+  const rect = view.canvas.getBoundingClientRect();
+  const convert = (value, size) => Math.max(-MAX_COORD, Math.min(MAX_COORD, Math.round(value * size) || 0));
+  return {
+    x: convert((event.clientX - rect.left) / rect.width, WIDTH),
+    y: convert((event.clientY - rect.top) / rect.height, HEIGHT),
+  };
+}
+
+function moveCursor(event) {
+  const { x, y } = toLogical(event);
+  const inside = x >= 0 && x <= WIDTH && y >= 0 && y <= HEIGHT;
+  cursor = inside ? { x, y } : { x: -1, y: -1 };
+  updateBrush(event.pointerType !== "touch" && inside);
+  sendCursor();
+}
+
+function hideCursor() {
+  cursor = { x: -1, y: -1 };
+  updateBrush(false);
+  sendCursor();
+}
+
+/** 내 포인터 둘레에 굵기를 원으로 보여 준다. */
+function updateBrush(visible = !$("brush").hidden) {
+  const scale = view.canvas.clientWidth / WIDTH;
+  const size = Math.max(4, tool.width * scale);
+  $("brush").hidden = !visible;
+  $("brush").style.cssText = `left:${cursor.x * scale}px;top:${cursor.y * scale}px;width:${size}px;height:${size}px`;
+}
+
+function newSegment(x, y) {
+  drawing.id = push(strokesRef).key;
+  drawing.points = [x, y];
+  drawing.p = `${x},${y}`;
+}
+
+function addPoint({ x, y }, minDistance) {
+  const { points } = drawing;
+  const lastX = points[points.length - 2], lastY = points[points.length - 1];
+  if (Math.hypot(x - lastX, y - lastY) < minDistance) return;
+  const text = ` ${x},${y}`;
+  if (drawing.p.length + text.length > MAX_POINTS_LENGTH) {
+    commitSegment();
+    newSegment(lastX, lastY);   // 끊김 없이 마지막 점에서 이어 간다
+  }
+  drawing.points.push(x, y);
+  drawing.p += text;
+}
+
+/** 지금까지의 조각을 저장하고, 같은 순간에 live 를 지운다. */
+async function commitSegment() {
+  const { id, t, c, w, p } = drawing;
+  const item = { id, t, c, w, p };
+  drawing.items.push(item);
+  const ok = await saveStrokes([item], { [`live/${me}`]: null });
+  if (!ok && connected && !drawing) write(() => remove(liveRef));
+}
+
+function finishDrawing() {
+  if (!drawing) return;
+  commitSegment();
+  const items = existing(drawing.items);   // 그리는 동안 전체 지우기로 사라진 조각은 뺀다
+  drawing = null;
+  if (items.length > 0) undoStack.push(items);
+  redoStack = [];
+  updateHistoryButtons();
+  requestRender();
+}
+
+const canvas = view.canvas;
+
+canvas.addEventListener("pointerdown", (event) => {
+  if (drawing || event.button !== 0) return;
+  event.preventDefault();
+  try { canvas.setPointerCapture(event.pointerId); } catch { /* 이미 떼어진 포인터 */ }
+  const { x, y } = toLogical(event);
+  drawing = { pointerId: event.pointerId, t: tool.type, c: tool.color, w: tool.width, items: [] };
+  newSegment(x, y);
+  moveCursor(event);
+  sendLive();
+  requestRender();
+});
+
+canvas.addEventListener("pointermove", (event) => {
+  if (drawing && event.pointerId !== drawing.pointerId) return;
+  moveCursor(event);
+  if (!drawing) return;
+  const events = event.getCoalescedEvents?.() ?? [];
+  for (const e of events.length > 0 ? events : [event]) addPoint(toLogical(e), MIN_POINT_DISTANCE);
+  sendLive();
+  requestRender();
+});
+
+canvas.addEventListener("pointerup", (event) => {
+  if (event.pointerId !== drawing?.pointerId) return;
+  addPoint(toLogical(event), 1);
+  finishDrawing();
+  if (event.pointerType === "touch") hideCursor();
+});
+
+for (const type of ["pointercancel", "lostpointercapture"]) {
+  canvas.addEventListener(type, (event) => {
+    if (event.pointerId !== drawing?.pointerId) return;
+    finishDrawing();
+    hideCursor();
+  });
+}
+
+canvas.addEventListener("pointerleave", () => { if (!drawing) hideCursor(); });
+canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+
+// ───────── 다른 사람: 그리는 중인 선, 커서, 접속자 ─────────
+
+function onLive(snapshot) {
+  if (snapshot.key === me) return;
+  const data = snapshot.val();
+  const live = typeof data?.id === "string" ? toStroke(data.id, data) : null;
+  retireLive(snapshot.key, live?.id);
+  if (live) lives.set(snapshot.key, live);
+  requestRender();
+}
+
+/** 끝난 live 선을 치운다. 완료된 선이 아직 안 왔으면 깜빡이지 않게 잠시 남겨 둔다. */
+function retireLive(client, nextId) {
+  const old = lives.get(client);
+  lives.delete(client);
+  if (!old || old.id === nextId || strokes.has(old.id)) return;
+  ghosts.set(old.id, old);
+  setTimeout(() => {
+    if (ghosts.get(old.id) === old) ghosts.delete(old.id);
+    requestRender();
+  }, GHOST_MS);
+}
+
+const people = new Map();   // clientId → 커서 요소
+
+function onPresence(snapshot) {
+  const connections = Object.values(snapshot.val() ?? {}).filter((v) =>
+    v && Number.isFinite(v.x) && Number.isFinite(v.y) && typeof v.c === "string" && COLOR_PATTERN.test(v.c));
+  if (connections.length === 0) return onPresenceRemoved(snapshot);
+  let dot = people.get(snapshot.key);
+  if (!dot) {
+    dot = document.createElement("div");
+    dot.className = "cursor";
+    people.set(snapshot.key, dot);
+    if (snapshot.key !== me) $("cursors").append(dot);
+    showPeople();
+  }
+  // 재접속 직후에는 이전 연결이 잠시 남을 수 있으므로 가장 최근 것을 쓴다.
+  const latest = connections.reduce((a, b) => (b.ts > a.ts ? b : a));
+  dot.hidden = latest.x < 0 || latest.y < 0;
+  dot.style.left = `${latest.x / WIDTH * 100}%`;
+  dot.style.top = `${latest.y / HEIGHT * 100}%`;
+  dot.style.background = latest.c;
+}
+
+function onPresenceRemoved(snapshot) {
+  people.get(snapshot.key)?.remove();
+  people.delete(snapshot.key);
+  showPeople();
+}
+
+function showPeople() {
+  $("people").textContent = people.size > 0 ? `${people.size}명 접속 중` : "";
+}
+
+// ───────── 연결 ─────────
+
+function showStatus() {
+  const waiting = pending.size > 0 ? ` · 저장 대기 ${pending.size}개` : "";
+  const [state, text] = readFailed ? ["error", "그림을 읽을 수 없습니다"]
+    : connected ? ["on", "연결됨"]
+    : everConnected ? ["wait", `연결 끊김, 다시 연결 중…${waiting}`]
+    : ["wait", `연결 중…${waiting}`];
+  if ($("status").textContent === text) return;
+  $("status").dataset.state = state;
+  $("status").textContent = text;
+}
+
+function onConnected(snapshot) {
+  connected = snapshot.val() === true;
+  if (connected) {
+    // 연결마다 새 connId 를 쓰고 onDisconnect 를 다시 등록한다.
+    const oldRef = presenceRef;
+    presenceRef = push(child(roomRef, `presence/${me}`));
+    write(() => onDisconnect(presenceRef).remove());
+    write(() => onDisconnect(liveRef).remove());
+    // 끊길 때 전송 중이던 쓰기가 재전송되어 남을 수 있으므로 이전 흔적을 지운다.
+    if (oldRef) write(() => remove(oldRef));
+    if (everConnected && !drawing) write(() => remove(liveRef));
+    everConnected = true;
+    sendCursor();
+    sendLive();
+  }
+  showStatus();
+}
+
+function onReadError(error) {
+  console.warn("읽기 실패", error);
+  readFailed = true;
+  showStatus();
+}
+
+/** 잘못된 데이터 하나가 다른 이벤트 처리를 막지 않게 한다. */
+function safely(handler) {
+  return (snapshot) => {
+    try { handler(snapshot); } catch (error) { console.warn("데이터 처리 실패", error); }
+  };
+}
+
+function listen(target, added, changed, removed) {
+  onChildAdded(target, safely(added), onReadError);
+  onChildChanged(target, safely(changed), onReadError);
+  onChildRemoved(target, safely(removed), onReadError);
+}
+
+// ───────── 화면 조작 ─────────
+
+function showTool() {
+  $("pen").setAttribute("aria-pressed", tool.type === "pen");
+  $("eraser").setAttribute("aria-pressed", tool.type === "eraser");
+  $("color").value = tool.color;
+  $("widthValue").value = tool.width;
+  for (const swatch of $("palette").children) swatch.setAttribute("aria-pressed", swatch.dataset.color === tool.color);
+}
+
+function pickColor(color) {
+  tool.color = color;
+  tool.type = "pen";
+  showTool();
+}
+
+for (const [color, name] of PALETTE) {
+  const swatch = document.createElement("button");
+  swatch.type = "button";
+  swatch.className = "swatch";
+  swatch.dataset.color = color;
+  swatch.style.background = color;
+  swatch.title = name;
+  swatch.setAttribute("aria-label", `${name} 색`);
+  swatch.addEventListener("click", () => pickColor(color));
+  $("palette").append(swatch);
+}
+
+$("pen").addEventListener("click", () => { tool.type = "pen"; showTool(); });
+$("eraser").addEventListener("click", () => { tool.type = "eraser"; showTool(); });
+$("color").addEventListener("input", (event) => pickColor(event.target.value));
+$("width").addEventListener("input", (event) => { tool.width = Number(event.target.value); showTool(); });
+$("undo").addEventListener("click", undo);
+$("redo").addEventListener("click", redo);
+
+$("clear").addEventListener("click", () => {
+  $("clearDialog").returnValue = "";   // Esc 로 닫으면 이전 값이 남기 때문
+  $("clearDialog").showModal();
+});
+$("clearDialog").addEventListener("close", () => {
+  if ($("clearDialog").returnValue === "clear") clearAll();
+});
+
+$("save").addEventListener("click", () => {
+  const ctx = document.createElement("canvas").getContext("2d");
+  ctx.canvas.width = WIDTH;
+  ctx.canvas.height = HEIGHT;
+  drawRange(ctx, 0, order.length);
+  ctx.globalCompositeOperation = "destination-over";   // 지우개 자국까지 흰색이 되도록 배경을 마지막에 깐다
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, WIDTH, HEIGHT);
+  ctx.canvas.toBlob((blob) => {
+    if (!blob) return toast("PNG 를 만들지 못했습니다.", true);
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `그림판-${room}.png`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  }, "image/png");
+});
+
+$("newRoom").addEventListener("click", () => { location.href = roomUrl(randomHex(12)); });
+$("copyLink").addEventListener("click", async () => {
+  const url = roomUrl(room);
+  try {
+    await navigator.clipboard.writeText(url);
+    toast("링크를 복사했습니다.");
+  } catch {
+    toast(`복사하지 못했습니다. 직접 복사해 주세요: ${url}`, true);
+  }
+});
+
+window.addEventListener("keydown", (event) => {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || $("clearDialog").open) return;
+  // 한글 입력 상태에서도 동작하도록 글자가 아닌 키 위치(code)로 판단한다.
+  const isRedo = event.code === "KeyY" || (event.code === "KeyZ" && event.shiftKey);
+  if (!isRedo && event.code !== "KeyZ") return;
+  event.preventDefault();
+  if (isRedo) redo();
+  else undo();
+});
+
+// 저장이 끝나지 않은 선이 있으면 창을 닫기 전에 브라우저가 확인하게 한다.
+window.addEventListener("beforeunload", (event) => { if (pending.size > 0) event.preventDefault(); });
+
+// ───────── 시작 ─────────
+
+showTool();
+resize();
+new ResizeObserver(resize).observe($("stage"));
+window.addEventListener("resize", resize);   // 배율(devicePixelRatio)만 바뀐 경우
+
+listen(strokesRef,
+  (snapshot) => addStroke(snapshot.key, snapshot.val()),
+  (snapshot) => replaceStroke(snapshot.key, snapshot.val()),
+  (snapshot) => deleteStroke(snapshot.key));
+listen(child(roomRef, "live"), onLive, onLive, (snapshot) => { retireLive(snapshot.key); requestRender(); });
+listen(child(roomRef, "presence"), onPresence, onPresence, onPresenceRemoved);
+onValue(ref(db, ".info/connected"), onConnected);
+</script>
+</body>
+</html>
